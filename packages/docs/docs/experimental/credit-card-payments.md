@@ -40,12 +40,15 @@ Each month, cash spending in a category is counted before card spending. Card tr
 ## Rollover overspending
 
 - **Off:** at the end of the month the category starts over at zero. The credit overspending stays as debt on the card, so the payment category holds less than the card balance. Only cash overspending is taken from next month's To Budget.
-- **On:** the whole negative balance rolls into next month, including the card debt. Money that arrives in the category next month covers that card debt first and moves to the payment category.
-- **Carry uncovered card spending into next month:** tick this in Settings, under Experimental, below the credit card feature. The card debt is then never dropped, whatever the rollover setting. It carries into the same category next month as a red negative balance, and money budgeted there pays the card first, in payment-category order. It is never taken from To Budget; cash overspending still follows the rollover setting. The payment category does not ask for debt a category carries, since that category pays it. Turning the setting on recalculates every month, so card debt dropped in earlier months comes back in its category.
+- **On:** the card debt carries into the same category next month as a red negative balance. Money budgeted there pays the card first, in payment-category order, and moves to the payment category. The payment category does not ask for debt a category carries, since that category pays it. Cash overspending does not carry: it is taken from next month's To Budget, as with rollover off. This also holds for a payment category that paid more than it held.
+
+Rollover is set from a month onward, so turning it on or off recalculates that month and every later one. A category that should keep its card debt from earlier months needs rollover turned on from the first of those months.
+
+The earlier setting "Carry uncovered card spending into next month" is removed. A budget that had it on stops carrying card debt in every category with rollover off: that debt goes back to the card and shows as not set aside in the payment category. Turn rollover on for the categories that should keep carrying it. Balances already calculated are kept until the budget is recalculated, so after upgrading use **Reset budget cache** in Settings, under Advanced settings, once on every device.
 
 ## Good to know
 
-- Adding a card, reordering payment categories, turning the feature on or off, or changing the carry setting rebuild the budget.
+- Adding a card, reordering payment categories, or turning the feature on or off rebuild the budget.
 - The 3, 6 and 12 month average budget actions skip payment categories.
 - A card's starting balance is debt from before the budget. It is left uncategorised, so it never lowers To Budget and nothing is set aside for it. The payment category's balance shows in warning colour while it holds less than the card balance; its tooltip says how much is not set aside. Budget that amount into the payment category to pay the card; a payment beyond what the category holds is cash overspending.
 - Reconciling a card creates its balance adjustment uncategorised and marked like a starting balance: it changes the card balance only and does not count as an uncategorized transaction. A rule that categorises, splits or transfers it takes precedence.

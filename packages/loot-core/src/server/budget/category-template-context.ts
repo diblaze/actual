@@ -72,19 +72,17 @@ export class CategoryTemplateContext {
       `carryover-${category.id}`,
     );
 
-    if (
-      fromLastMonth < 0 &&
-      !carryover &&
-      creditCard.isCarryingDebt(category)
-    ) {
-      // Carried card debt stays in the category; only cash overspending is
+    if (fromLastMonth < 0 && carryover && creditCard.hasDebtCells(category)) {
+      // Rollover keeps card debt in the category; only cash overspending is
       // dropped. cash-leftover = leftover + card debt, so this is -card debt
       fromLastMonth -= await getSheetValue(
         lastMonthSheet,
         `cash-leftover-${category.id}`,
       );
     } else if (
-      (fromLastMonth < 0 && !carryover) || // overspend no carryover
+      // overspend no carryover; with card payment categories on, rollover
+      // carries card debt only (above)
+      (fromLastMonth < 0 && (!carryover || creditCard.isEnabled())) ||
       category.is_income || // tracking budget income categories
       (isTrackingBudget() && !carryover) // tracking budget regular categories
     ) {

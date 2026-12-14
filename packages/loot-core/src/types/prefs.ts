@@ -12,8 +12,7 @@ export type FeatureFlag =
   | 'sankeyReport'
   | 'mobileCalculator'
   | 'monteCarloReport'
-  | 'ccPaymentCategories'
-  | 'ccCarryCardDebt';
+  | 'ccPaymentCategories';
 
 /**
  * Cross-device preferences. These sync across devices when they are changed.

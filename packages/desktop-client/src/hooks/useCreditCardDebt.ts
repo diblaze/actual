@@ -1,7 +1,6 @@
 import { envelopeBudget } from '#spreadsheet/bindings';
 
 import { useCreditCardsEnabled } from './useCreditCardsEnabled';
-import { useFeatureFlag } from './useFeatureFlag';
 import { useSheetValue } from './useSheetValue';
 
 // Card spending in a category that it could not cover (credit overspending),
@@ -22,18 +21,14 @@ export function useCreditCardDebt(categoryId: string): number {
       ? envelopeBudget.catCashBalance(categoryId)
       : envelopeBudget.catBalance(categoryId),
   );
-  // The carried cell exists only with ccCarryCardDebt on
-  const isCarrying = useFeatureFlag('ccCarryCardDebt') && isEnabled;
   const carried = useSheetValue<'envelope-budget', 'cc-carried' | 'leftover'>(
-    isCarrying
+    isEnabled
       ? envelopeBudget.catCardCarried(categoryId)
       : envelopeBudget.catBalance(categoryId),
   );
   return isEnabled &&
     typeof balance === 'number' &&
     typeof cashBalance === 'number'
-    ? cashBalance -
-        balance -
-        (isCarrying && typeof carried === 'number' ? carried : 0)
+    ? cashBalance - balance - (typeof carried === 'number' ? carried : 0)
     : 0;
 }
