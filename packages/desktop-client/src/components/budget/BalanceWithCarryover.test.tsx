@@ -384,4 +384,25 @@ describe('BalanceWithCarryover card debt', () => {
       vi.useRealTimers();
     }
   });
+
+  it.each([
+    ['carries with rollover on', 1, /carries into this category next month/],
+    ['stays on the card with rollover off', 0, /stays on the card as debt/],
+  ])('says uncovered card spending %s', async (_, carryover, text) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      setSheetValues({ goal: null, budget: 0, leftover: -2000 });
+      sheetValues['carryover-groceries'] = carryover;
+      renderBalance({ creditDebt: 2000 });
+      await userEvent.hover(
+        screen.getByTestId('budget202401!leftover-groceries'),
+      );
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(screen.getByText(text)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

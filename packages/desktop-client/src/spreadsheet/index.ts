@@ -54,7 +54,7 @@ export type Spreadsheets = {
     'cash-leftover': number;
     // Card balance its payment category does not hold (payment categories)
     'cc-to-pay': number;
-    // Carried card debt not yet paid (ccCarryCardDebt)
+    // Carried card debt not yet paid (ccPaymentCategories flag)
     'cc-carried': number;
     carryover: number;
     goal: number;

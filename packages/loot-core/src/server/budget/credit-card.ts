@@ -3,10 +3,11 @@
 // points at an on-budget account is that card's payment category. Card spending
 // in an expense category moves the funded part of it into the payment
 // category; the unfunded part is credit overspending, which never reduces next
-// month's To Budget. With `ccCarryCardDebt` on, that debt also carries into
-// the category next month whatever its rollover setting, until money there
-// pays it. Everything here is derived spreadsheet state: with the flag off no
-// cell below exists and the stock budget is untouched.
+// month's To Budget. A category with rollover overspending on carries that
+// debt into next month until money there pays it; with rollover off it stays
+// on the card. Cash overspending reduces next month's To Budget either way.
+// Everything here is derived spreadsheet state: with the flag off no cell
+// below exists and the stock budget is untouched.
 import { logger } from '#platform/server/log';
 import * as db from '#server/db';
 import * as sheet from '#server/sheet';
@@ -30,7 +31,6 @@ type Card = { id: string; account: string };
 
 type State = {
   enabled: boolean;
-  carryCardDebt: boolean;
   // Payment categories in payment-category order (sort_order, id)
   cards: Card[];
   expenseIds: string[];
@@ -38,7 +38,6 @@ type State = {
 
 const DISABLED: State = {
   enabled: false,
-  carryCardDebt: false,
   cards: [],
   expenseIds: [],
 };
@@ -102,12 +101,15 @@ export function refresh(categories: BudgetCategory[]): void {
 
   state = {
     enabled: true,
-    carryCardDebt: isPrefOn('flags.ccCarryCardDebt'),
     cards,
     expenseIds: categories
       .filter(cat => !cat.is_income && !cardIds.has(cat.id))
       .map(cat => cat.id),
   };
+}
+
+export function isEnabled(): boolean {
+  return state.enabled;
 }
 
 export function isPaymentCategory(cat: { id: string }): boolean {
@@ -124,7 +126,7 @@ export function carryCell(cat: { id: string }): string {
 }
 
 export function createBlankCells(cat: BudgetCategory, sheetName: string) {
-  if (!state.enabled || cat.is_income || isPaymentCategory(cat)) {
+  if (!hasDebtCells(cat)) {
     return;
   }
   sheet.get().createStatic(sheetName, `cash-leftover-${cat.id}`, 0);
@@ -176,15 +178,15 @@ export function createPaymentActivity(
 
   // How much of the card balance at the end of the month the payment category
   // does not hold: unfunded card spending and debt from before the budget.
-  // With `ccCarryCardDebt` on, debt a category carries is paid from that
-  // category, so it is not asked for here as well
-  const carriedDebts = state.carryCardDebt
-    ? state.expenseIds.map(id => `cc-debt-${id}-${card.id}`)
-    : [];
+  // Debt a category with rollover on carries is paid from that category, so
+  // it is not asked for here as well
   sheet.get().createDynamic(sheetName, `cc-to-pay-${cat.id}`, {
     initialValue: 0,
     // Every change to the card balance reaches leftover through sum-amount
-    dependencies: [`leftover-${cat.id}`, ...carriedDebts],
+    dependencies: [
+      `leftover-${cat.id}`,
+      ...state.expenseIds.flatMap(id => toPayDeps(id, card.id)),
+    ],
     run: (leftover: unknown, ...debts: unknown[]) => {
       const [row] = db.runQuery<{ balance: number | null }>(
         `SELECT SUM(t.amount) AS balance FROM v_transactions_internal_alive t
@@ -197,10 +199,25 @@ export function createPaymentActivity(
         0,
         -number(row?.balance) -
           Math.max(0, number(leftover)) -
-          sumAmounts(...debts),
+          carriedDebt(debts),
       );
     },
   });
+}
+
+// `cc-to-pay` reads `[debt, rollover]` pairs of the month: one per category
+function toPayDeps(catId: string, cardId: string): string[] {
+  return [`cc-debt-${catId}-${cardId}`, `carryover-${catId}`];
+}
+
+function carriedDebt(pairs: unknown[]): number {
+  let total = 0;
+  for (let i = 0; i < pairs.length; i += 2) {
+    if (pairs[i + 1]) {
+      total += number(pairs[i]);
+    }
+  }
+  return total;
 }
 
 // Per (month, category) cells for every card. Called for each category after
@@ -214,36 +231,33 @@ export function createCells(
 ) {
   // Income on a card (cashback, interest, adjustments) changes To Budget only,
   // as in nYNAB: the payment category is left alone
-  if (!state.enabled || cat.is_income || isPaymentCategory(cat)) {
+  if (!hasDebtCells(cat)) {
     return;
   }
   // Captured with the cells, like the `leftover` dependencies built from it,
   // so a refresh before the next rebuild cannot make the two disagree
-  const { cards, carryCardDebt } = state;
+  const { cards } = state;
 
   const walkDeps = [
     `budget-${cat.id}`,
     `sum-amount-${cat.id}`,
     `${prevSheetName}!carryover-${cat.id}`,
-    `${prevSheetName}!leftover-${cat.id}`,
     `${prevSheetName}!leftover-pos-${cat.id}`,
     ...cards.map(card => `${prevSheetName}!cc-debt-${cat.id}-${card.id}`),
   ];
   const run = (field: 'moved' | 'debt', index: number) => {
     return (...inputs: unknown[]) =>
-      walk(cat.id, cards, carryCardDebt, start, end, inputs)[field][index];
+      walk(cat.id, cards, start, end, inputs)[field][index];
   };
 
   // Carried card debt not yet paid: shown as plain overspending, not as
   // this month's card overspending
-  if (carryCardDebt) {
-    sheet.get().createDynamic(sheetName, `cc-carried-${cat.id}`, {
-      initialValue: 0,
-      dependencies: walkDeps,
-      run: (...inputs: unknown[]) =>
-        walk(cat.id, cards, carryCardDebt, start, end, inputs).unpaidCarried,
-    });
-  }
+  sheet.get().createDynamic(sheetName, `cc-carried-${cat.id}`, {
+    initialValue: 0,
+    dependencies: walkDeps,
+    run: (...inputs: unknown[]) =>
+      walk(cat.id, cards, start, end, inputs).unpaidCarried,
+  });
 
   cards.forEach((card, index) => {
     sheet.get().createDynamic(sheetName, `cc-moved-${cat.id}-${card.id}`, {
@@ -272,25 +286,16 @@ export function createCells(
 }
 
 // Cash is counted first: the month's non-card activity, then (with rollover
-// or `ccCarryCardDebt` on) carried card debt is covered in payment-category
-// order, then card transactions are funded in date order, the largest outflow
-// first within a day (register order breaks ties). A card refund first cancels
-// that card's unfunded debt; only the rest moves back out of the payment
-// category.
+// on) carried card debt is covered in payment-category order, then card
+// transactions are funded in date order, the largest outflow first within a
+// day (register order breaks ties). A card refund first cancels that card's
+// unfunded debt; only the rest moves back out of the payment category.
 function walk(
   catId: string,
   cards: Card[],
-  carryCardDebt: boolean,
   start: number,
   end: number,
-  [
-    budget,
-    sumAmount,
-    prevCarryover,
-    prevLeftover,
-    prevLeftoverPos,
-    ...prevDebts
-  ]: unknown[],
+  [budget, sumAmount, prevCarryover, prevLeftoverPos, ...prevDebts]: unknown[],
 ) {
   const rows = db.runQuery<{ amount: number; account: string }>(
     `SELECT t.amount, t.account FROM v_transactions_internal_alive t
@@ -302,13 +307,10 @@ function walk(
     true,
   );
 
-  // Rollover off drops the credit debt, so it lives on the card only, unless
-  // `ccCarryCardDebt` keeps it in the category
-  const keepDebt = Boolean(prevCarryover) || carryCardDebt;
-  const debt = cards.map((_, i) => (keepDebt ? number(prevDebts[i]) : 0));
-  const carried = prevCarryover
-    ? number(prevLeftover)
-    : number(prevLeftoverPos) - sumAmounts(...debt);
+  // Rollover off drops the credit debt, so it lives on the card only. Same
+  // carry as `leftover` in envelope.ts
+  const debt = cards.map((_, i) => (prevCarryover ? number(prevDebts[i]) : 0));
+  const carried = number(prevLeftoverPos) - sumAmounts(...debt);
   const moved = cards.map(() => 0);
   const cardActivity = rows.reduce((total, row) => total + row.amount, 0);
 
@@ -348,33 +350,26 @@ function walk(
   // A refund on one card can free money for another card's debt
   coverDebt();
 
-  const unpaid = carryCardDebt
-    ? cards.reduce(
-        (total, _, i) => total + Math.min(carriedLeft[i], debt[i]),
-        0,
-      )
-    : 0;
-  return { moved, debt, unpaidCarried: unpaid };
+  const unpaidCarried = cards.reduce(
+    (total, _, i) => total + Math.min(carriedLeft[i], debt[i]),
+    0,
+  );
+  return { moved, debt, unpaidCarried };
 }
 
-// Whether `ccCarryCardDebt` keeps this category's card debt from month to
-// month
-export function isCarryingDebt(cat: BudgetCategory): boolean {
-  return (
-    state.enabled &&
-    state.carryCardDebt &&
-    !cat.is_income &&
-    !isPaymentCategory(cat)
-  );
+// Whether this category has card debt cells, which rollover carries from
+// month to month
+export function hasDebtCells(cat: BudgetCategory): boolean {
+  return state.enabled && !cat.is_income && !isPaymentCategory(cat);
 }
 
 // The previous month's card debt cells a category's balance subtracts when
-// `ccCarryCardDebt` carries them with rollover off; empty otherwise.
+// rollover carries them; empty for a category without them.
 export function carriedDebtDeps(
   cat: BudgetCategory,
   prevSheetName: string,
 ): string[] {
-  if (!isCarryingDebt(cat)) {
+  if (!hasDebtCells(cat)) {
     return [];
   }
   return state.cards.map(
@@ -387,18 +382,13 @@ export function carriedDebtDeps(
 export function handleCategoryDeps(
   cat: BudgetCategory,
 ): Array<[string, string[]]> {
-  if (!state.enabled || cat.is_income || isPaymentCategory(cat)) {
+  if (!hasDebtCells(cat)) {
     return [];
   }
-  return state.cards.flatMap(card => {
-    const deps: Array<[string, string[]]> = [
-      [`sum-amount-${card.id}`, [`cc-moved-${cat.id}-${card.id}`]],
-    ];
-    if (state.carryCardDebt) {
-      deps.push([`cc-to-pay-${card.id}`, [`cc-debt-${cat.id}-${card.id}`]]);
-    }
-    return deps;
-  });
+  return state.cards.flatMap(card => [
+    [`sum-amount-${card.id}`, [`cc-moved-${cat.id}-${card.id}`]],
+    [`cc-to-pay-${card.id}`, toPayDeps(cat.id, card.id)],
+  ]);
 }
 
 export function handleTransactionChange(

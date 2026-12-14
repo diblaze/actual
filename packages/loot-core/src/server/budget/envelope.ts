@@ -47,6 +47,8 @@ export function createCategory(cat, sheetName, prevSheetName) {
 
     sheet.get().createStatic(sheetName, `carryover-${cat.id}`, false);
 
+    // Captured with the cell, like its card debt dependencies
+    const cc = creditCard.isEnabled();
     sheet.get().createDynamic(sheetName, `leftover-${cat.id}`, {
       initialValue: 0,
       dependencies: [
@@ -65,13 +67,15 @@ export function createCategory(cat, sheetName, prevSheetName) {
         prevLeftoverPos,
         ...prevDebts
       ) => {
-        return safeNumber(
-          number(budgeted) +
-            number(spent) +
-            (prevCarryover
-              ? number(prevLeftover)
-              : number(prevLeftoverPos) - sumAmounts(...prevDebts)),
-        );
+        // With card payment categories on, rollover carries only card debt:
+        // cash overspending comes out of next month's To Budget instead
+        const carried = cc
+          ? number(prevLeftoverPos) -
+            (prevCarryover ? sumAmounts(...prevDebts) : 0)
+          : prevCarryover
+            ? number(prevLeftover)
+            : number(prevLeftoverPos);
+        return safeNumber(number(budgeted) + number(spent) + carried);
       },
     });
 
@@ -138,6 +142,9 @@ export function createSummary(groups, categories, prevSheetName, sheetName) {
       safeNumber(number(income) + number(fromLastMonth)),
   });
 
+  // With card payment categories on, rollover carries card debt only, so a
+  // rollover category's cash overspending counts here too
+  const cc = creditCard.isEnabled();
   sheet.get().createDynamic(sheetName, 'last-month-overspent', {
     initialValue: 0,
     dependencies: flatten2(
@@ -150,7 +157,7 @@ export function createSummary(groups, categories, prevSheetName, sheetName) {
       data = unflatten2(data);
       return safeNumber(
         data.reduce((total, [leftover, carryover]) => {
-          if (carryover) {
+          if (carryover && !cc) {
             return total;
           }
           return total + Math.min(0, number(leftover));

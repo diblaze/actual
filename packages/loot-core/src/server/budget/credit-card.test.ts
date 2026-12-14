@@ -277,14 +277,14 @@ describe('credit card payment categories', () => {
       expect(value(JAN, 'leftover-visa')).toBe(0);
     });
 
-    it('rolls both over with rollover on', async () => {
+    it('carries only the card part with rollover on', async () => {
       await mixed('2017-01-05', '2017-01-10');
       await rollover('food');
 
-      expect(value(FEB, 'leftover-food')).toBe(-55000);
+      expect(value(FEB, 'leftover-food')).toBe(-50000);
       expect(value(FEB, 'cc-debt-food-visa')).toBe(50000);
-      expect(value(FEB, 'cash-leftover-food')).toBe(-5000);
-      expect(value(FEB, 'to-budget')).toBe(70000);
+      expect(value(FEB, 'cash-leftover-food')).toBe(0);
+      expect(value(FEB, 'to-budget')).toBe(65000);
     });
 
     it('deducts only the cash part from next month with rollover off', async () => {
@@ -318,6 +318,16 @@ describe('credit card payment categories', () => {
     expect(sheet.get().hasCell('budget201701!cc-debt-food-visa')).toBe(false);
   });
 
+  it('carries the whole negative with rollover on and the feature off', async () => {
+    await setup({ flag: false });
+    await tx('checking', '2017-01-05', -5000, 'food');
+    await tx('card', '2017-01-10', -20000, 'food');
+    await rollover('food');
+
+    expect(value(FEB, 'leftover-food')).toBe(-25000);
+    expect(value(FEB, 'to-budget')).toBe(100000);
+  });
+
   it('covers carried card debt first when money arrives (rollover on)', async () => {
     await setup();
     await overspendOnCard();
@@ -330,6 +340,7 @@ describe('credit card payment categories', () => {
     expect(value(FEB, 'leftover-food')).toBe(5000);
     expect(value(FEB, 'cash-leftover-food')).toBe(5000);
     expect(value(FEB, 'cc-debt-food-visa')).toBe(0);
+    expect(value(FEB, 'cc-carried-food')).toBe(0);
     expect(value(FEB, 'to-budget')).toBe(45000);
   });
 
@@ -458,6 +469,17 @@ describe('credit card payment categories', () => {
     expect(value(JAN, 'leftover-visa')).toBe(-30000);
     expect(value(FEB, 'to-budget')).toBe(40000);
     expect(value(FEB, 'leftover-visa')).toBe(0);
+  });
+
+  it("takes a payment category's overspending from To Budget with rollover on", async () => {
+    await setup();
+    await overspendOnCard();
+    await rollover('visa');
+    await pay(60000, 'p1');
+
+    expect(value(JAN, 'leftover-visa')).toBe(-30000);
+    expect(value(FEB, 'leftover-visa')).toBe(0);
+    expect(value(FEB, 'to-budget')).toBe(40000);
   });
 
   it('follows a category deleted into another one', async () => {
@@ -1208,11 +1230,10 @@ describe('credit card payment categories', () => {
   describe('carrying card debt', () => {
     async function carrying(options?: Parameters<typeof setup>[0]) {
       await setup(options);
-      await setCarry(true);
-      await settle();
+      await rollover('food');
     }
 
-    it('carries uncovered card debt into next month', async () => {
+    it('carries uncovered card debt into next month with rollover on', async () => {
       await carrying();
       await overspendOnCard();
 
@@ -1221,29 +1242,6 @@ describe('credit card payment categories', () => {
       expect(value(FEB, 'cash-leftover-food')).toBe(0);
       expect(value(FEB, 'cc-carried-food')).toBe(20000);
       expect(value(FEB, 'leftover-visa')).toBe(30000);
-      expect(value(FEB, 'to-budget')).toBe(70000);
-    });
-
-    it('takes only cash overspending from To Budget next to carried card debt', async () => {
-      await carrying();
-      await setFoodBudget(JAN, 30000);
-      await tx('checking', '2017-01-05', -35000, 'food');
-      await tx('card', '2017-01-10', -50000, 'food');
-      await settle();
-
-      expect(value(FEB, 'to-budget')).toBe(65000);
-      expect(value(FEB, 'leftover-food')).toBe(-50000);
-      expect(value(FEB, 'cc-debt-food-visa')).toBe(50000);
-    });
-
-    it('carries card debt with rollover on', async () => {
-      await carrying();
-      await overspendOnCard();
-      await rollover('food');
-
-      expect(value(FEB, 'leftover-food')).toBe(-20000);
-      expect(value(FEB, 'cc-debt-food-visa')).toBe(20000);
-      expect(value(FEB, 'cc-carried-food')).toBe(20000);
       expect(value(FEB, 'to-budget')).toBe(70000);
     });
 
@@ -1283,6 +1281,9 @@ describe('credit card payment categories', () => {
       await settle();
 
       expect(value(JAN, `cc-debt-${id}-visa`)).toBe(10000);
+      expect(value(JAN, 'cc-to-pay-visa')).toBe(10000);
+
+      await rollover(id);
       expect(value(JAN, 'cc-to-pay-visa')).toBe(0);
     });
 
@@ -1298,31 +1299,6 @@ describe('credit card payment categories', () => {
 
       expect(value(FEB, 'budget-food')).toBe(50000);
       expect(value(FEB, 'leftover-food')).toBe(30000);
-    });
-
-    it('pays carried card debt first when budgeted', async () => {
-      await carrying();
-      await overspendOnCard();
-      await setFoodBudget(FEB, 30000);
-
-      expect(value(FEB, 'cc-moved-food-visa')).toBe(20000);
-      expect(value(FEB, 'leftover-visa')).toBe(50000);
-      expect(value(FEB, 'leftover-food')).toBe(10000);
-      expect(value(FEB, 'cc-debt-food-visa')).toBe(0);
-      expect(value(FEB, 'cc-carried-food')).toBe(0);
-      expect(value(FEB, 'to-budget')).toBe(40000);
-    });
-
-    it('pays carried debt in payment-category order', async () => {
-      await carrying({ amex: true });
-      await tx('card2', '2017-01-05', -20000, 'food');
-      await tx('card', '2017-01-10', -30000, 'food');
-      await settle();
-      await setFoodBudget(FEB, 35000);
-
-      expect(value(FEB, 'cc-moved-food-visa')).toBe(30000);
-      expect(value(FEB, 'cc-moved-food-amex')).toBe(5000);
-      expect(value(FEB, 'cc-debt-food-amex')).toBe(15000);
     });
 
     it('keeps To Budget and balances equal to the cash', async () => {
@@ -1357,26 +1333,32 @@ describe('credit card payment categories', () => {
       expect(value(JAN, 'cc-carried-food')).toBe(0);
     });
 
-    it('recalculates every month when the setting is flipped', async () => {
+    it('recalculates later months when rollover is toggled', async () => {
       await setup();
       await overspendOnCard();
+      expect(value(FEB, 'leftover-food')).toBe(0);
 
-      await setCarry(true);
-      await settle();
+      await rollover('food');
       expect(value(FEB, 'leftover-food')).toBe(-20000);
 
-      await setCarry(false);
+      await setCategoryCarryover({
+        startMonth: JAN,
+        category: 'food',
+        flag: false,
+      });
       await settle();
       expect(value(FEB, 'leftover-food')).toBe(0);
     });
 
-    it('ignores the setting with the feature off', async () => {
-      await carrying({ flag: false });
+    it('ignores the old carry preference', async () => {
+      await setup();
+      await setCarry(true);
+      await budget.rebuildBudget();
+      await settle();
       await overspendOnCard();
 
       expect(value(FEB, 'leftover-food')).toBe(0);
-      expect(value(FEB, 'to-budget')).toBe(50000);
-      expect(sheet.get().hasCell('budget201701!cc-debt-food-visa')).toBe(false);
+      expect(value(JAN, 'cc-to-pay-visa')).toBe(20000);
     });
   });
 

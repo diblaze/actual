@@ -120,7 +120,6 @@ export function BalanceWithCarryover({
   const budgetedValue = useSheetValue(budgeted);
   const longGoalValue = useSheetValue(longGoal);
   const isGoalTemplatesEnabled = useFeatureFlag('goalTemplatesEnabled');
-  const isCarryingCardDebt = useFeatureFlag('ccCarryCardDebt');
   const format = useFormat();
   const { decimalPlaces } = format.currency;
   const { isNarrowWidth } = useResponsive();
@@ -143,8 +142,8 @@ export function BalanceWithCarryover({
       : null;
 
   const getBalanceAmountStyle = (balanceValue: number) =>
-    // Overspent only on a card: the debt stays on the card instead of
-    // coming out of next month's To Budget, so it is a warning, not red.
+    // Overspent only on a card: the debt does not come out of next month's
+    // To Budget, so it is a warning, not red.
     // A payment category short of its card balance is a warning too, unless
     // it is overspent: that is cash overspending, red like any other.
     (cardToPay > 0 && balanceValue >= 0) ||
@@ -210,7 +209,7 @@ export function BalanceWithCarryover({
                     <View style={{ padding: 10, maxWidth: 260 }}>
                       {creditDebt > 0 && (
                         <Text>
-                          {isCarryingCardDebt ? (
+                          {carryoverValue ? (
                             <Trans>
                               {{ amount: format(creditDebt, 'financial') }} of
                               card spending was not covered. It carries into
